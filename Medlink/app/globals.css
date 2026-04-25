@@ -1,0 +1,180 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* MedLink brand palette
+     #0F6382 primary | #266F89 secondary | #133C4A dark | #63B7D5 accent | #3A7489 muted */
+  --background: #f6f9fb;
+  --foreground: #0c2530;
+  --card: #ffffff;
+  --card-foreground: #0c2530;
+  --popover: #ffffff;
+  --popover-foreground: #0c2530;
+  --primary: #0f6382;
+  --primary-foreground: #ffffff;
+  --secondary: #e6f1f5;
+  --secondary-foreground: #133c4a;
+  --muted: #eef4f7;
+  --muted-foreground: #3a7489;
+  --accent: #63b7d5;
+  --accent-foreground: #0c2530;
+  --destructive: #c0392b;
+  --destructive-foreground: #ffffff;
+  --border: #dbe7ec;
+  --input: #dbe7ec;
+  --ring: #266f89;
+
+  --medlink-primary: #0f6382;
+  --medlink-secondary: #266f89;
+  --medlink-dark: #133c4a;
+  --medlink-accent: #63b7d5;
+  --medlink-muted: #3a7489;
+
+  /* SATS triage colors */
+  --sats-red: #d64545;
+  --sats-orange: #f08c2e;
+  --sats-yellow: #e4b400;
+  --sats-green: #2e9e5a;
+  --sats-blue: #2b6cb0;
+
+  --chart-1: #0f6382;
+  --chart-2: #63b7d5;
+  --chart-3: #266f89;
+  --chart-4: #3a7489;
+  --chart-5: #133c4a;
+
+  --radius: 0.625rem;
+
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0c2530;
+  --sidebar-primary: #0f6382;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eef4f7;
+  --sidebar-accent-foreground: #0f6382;
+  --sidebar-border: #dbe7ec;
+  --sidebar-ring: #266f89;
+}
+
+.dark {
+  --background: #0a1b22;
+  --foreground: #e6f1f5;
+  --card: #0f2830;
+  --card-foreground: #e6f1f5;
+  --popover: #0f2830;
+  --popover-foreground: #e6f1f5;
+  --primary: #63b7d5;
+  --primary-foreground: #0a1b22;
+  --secondary: #133c4a;
+  --secondary-foreground: #e6f1f5;
+  --muted: #133c4a;
+  --muted-foreground: #8bb5c5;
+  --accent: #266f89;
+  --accent-foreground: #e6f1f5;
+  --destructive: #e06b5c;
+  --destructive-foreground: #0a1b22;
+  --border: #1c3b48;
+  --input: #1c3b48;
+  --ring: #63b7d5;
+
+  --chart-1: #63b7d5;
+  --chart-2: #0f6382;
+  --chart-3: #266f89;
+  --chart-4: #3a7489;
+  --chart-5: #8bb5c5;
+
+  --sidebar: #0c232c;
+  --sidebar-foreground: #e6f1f5;
+  --sidebar-primary: #63b7d5;
+  --sidebar-primary-foreground: #0a1b22;
+  --sidebar-accent: #133c4a;
+  --sidebar-accent-foreground: #63b7d5;
+  --sidebar-border: #1c3b48;
+  --sidebar-ring: #63b7d5;
+}
+
+@theme inline {
+  --font-sans: 'Geist', 'Geist Fallback', ui-sans-serif, system-ui;
+  --font-mono: 'Geist Mono', 'Geist Mono Fallback', ui-monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply bg-background;
+  }
+}
+
+/* SATS triage pill helpers */
+.sats-red {
+  background: var(--sats-red);
+  color: #fff;
+}
+.sats-orange {
+  background: var(--sats-orange);
+  color: #fff;
+}
+.sats-yellow {
+  background: var(--sats-yellow);
+  color: #111;
+}
+.sats-green {
+  background: var(--sats-green);
+  color: #fff;
+}
+.sats-blue {
+  background: var(--sats-blue);
+  color: #fff;
+}
+
+/* Subtle scrollbar styling for dashboard look */
+.clinical-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.clinical-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
