@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,45 +11,30 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useApp } from "@/lib/store"
 import { MedLinkLogo } from "@/components/medlink-logo"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { Activity, Stethoscope, UserCog, UserRound, Users } from "lucide-react"
-import type { Role } from "@/lib/types"
-
-const ROLE_DEMO: { role: Role; email: string; title: string; desc: string; icon: any }[] = [
-  { role: "receptionist", email: "lerato.m@medlink.gov.za", title: "Receptionist", desc: "Register & check-in", icon: UserRound },
-  { role: "nurse", email: "n.khumalo@medlink.gov.za", title: "Nurse", desc: "Triage & vitals", icon: Activity },
-  { role: "doctor", email: "s.ndlovu@medlink.gov.za", title: "Doctor", desc: "Consults & prescriptions", icon: Stethoscope },
-  { role: "admin", email: "admin@medlink.gov.za", title: "Admin", desc: "Audit & analytics", icon: UserCog },
-  { role: "patient", email: "thabo.sithole@example.com", title: "Patient", desc: "Personal portal", icon: Users },
-]
 
 export default function LoginPage() {
   const { login } = useApp()
   const router = useRouter()
-  const [email, setEmail] = useState("n.khumalo@medlink.gov.za")
-  const [password, setPassword] = useState("demo1234")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
-    setTimeout(() => {
-      const u = login(email)
-      setLoading(false)
+    try {
+      const u = await login(email, password)
       if (!u) {
-        toast.error("Invalid credentials", { description: "Try one of the demo accounts below." })
+        toast.error("Sign in failed")
         return
       }
       toast.success(`Welcome, ${u.name}`)
       router.push(u.role === "patient" ? "/patient/dashboard" : "/dashboard")
-    }, 400)
-  }
-
-  const quickLogin = (r: Role, demoEmail: string) => {
-    setEmail(demoEmail)
-    const u = login(demoEmail, r)
-    if (u) {
-      toast.success(`Signed in as ${u.name}`)
-      router.push(u.role === "patient" ? "/patient/dashboard" : "/dashboard")
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Sign in failed"
+      toast.error("Sign in failed", { description: msg })
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -75,7 +61,7 @@ export default function LoginPage() {
             </h1>
             <p className="mt-4 text-pretty text-muted-foreground leading-relaxed">
               Triage patients with the South African Triage Scale, manage EMR, prescriptions, appointments,
-              telemedicine and inventory — all in one secure, role-based platform built for public hospitals.
+              telemedicine and inventory in one place. All in one secure, role-based platform built for public hospitals.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3 text-sm">
@@ -93,7 +79,7 @@ export default function LoginPage() {
           <Card className="border-border shadow-lg">
             <CardHeader>
               <CardTitle>Sign in to MedLink</CardTitle>
-              <CardDescription>Use your hospital credentials or a demo account below.</CardDescription>
+              <CardDescription>Use your hospital credentials.</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={submit} className="flex flex-col gap-4">
@@ -108,34 +94,13 @@ export default function LoginPage() {
                 <Button type="submit" disabled={loading} className="w-full">
                   {loading ? "Signing in..." : "Sign in"}
                 </Button>
+                <div className="flex items-center justify-center pt-1 text-sm">
+                  <span className="text-muted-foreground">New clinic?</span>
+                  <Link href="/register" className="ml-2 font-medium text-primary hover:underline">
+                    Register here
+                  </Link>
+                </div>
               </form>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Quick demo access</CardTitle>
-              <CardDescription>Explore the system as any role.</CardDescription>
-            </CardHeader>
-            <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {ROLE_DEMO.map((r) => {
-                const Icon = r.icon
-                return (
-                  <button
-                    key={r.role}
-                    onClick={() => quickLogin(r.role, r.email)}
-                    className="group flex items-center gap-3 rounded-md border border-border bg-card p-3 text-left transition-colors hover:bg-secondary"
-                  >
-                    <div className="flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-primary">
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-sm font-medium">{r.title}</span>
-                      <span className="text-xs text-muted-foreground">{r.desc}</span>
-                    </div>
-                  </button>
-                )
-              })}
             </CardContent>
           </Card>
         </div>
@@ -152,3 +117,4 @@ function Feature({ title, desc }: { title: string; desc: string }) {
     </div>
   )
 }
+

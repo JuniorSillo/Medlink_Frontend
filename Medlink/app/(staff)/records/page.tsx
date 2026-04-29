@@ -1,22 +1,45 @@
 "use client"
 
-import { useState } from "react"
-import { useApp } from "@/lib/store"
+import { useEffect, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Search, FileText, ShieldCheck } from "lucide-react"
+import { apiRequest } from "@/lib/api-client"
+
+type MedicalRecordItem = {
+  id: number
+  patientId: number
+  patientName: string
+  recordType: string
+  title: string
+  description?: string | null
+  recordDate: string
+  createdByName: string
+}
 
 export default function RecordsPage() {
-  const { records, patients, users } = useApp()
+  const [records, setRecords] = useState<MedicalRecordItem[]>([])
   const [query, setQuery] = useState("")
 
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      try {
+        const data = await apiRequest<MedicalRecordItem[]>("/api/medical-records")
+        if (!cancelled) setRecords(data ?? [])
+      } catch {}
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const filtered = records.filter((r) => {
-    const patient = patients.find((p) => p.id === r.patientId)
-    if (!patient) return false
-    const hay = `${patient.firstName} ${patient.lastName} ${patient.fileNumber} ${r.type} ${r.title} ${r.summary}`.toLowerCase()
+    const hay = `${r.patientName} ${r.recordType} ${r.title} ${r.description ?? ""}`.toLowerCase()
     return hay.includes(query.toLowerCase())
   })
 
@@ -65,37 +88,27 @@ export default function RecordsPage() {
               </TableHeader>
               <TableBody>
                 {filtered.map((r) => {
-                  const patient = patients.find((p) => p.id === r.patientId)
-                  const doc = users.find((u) => u.id === r.doctorId)
                   return (
                     <TableRow key={r.id}>
                       <TableCell className="text-sm tabular-nums whitespace-nowrap">
-                        {new Date(r.date).toLocaleDateString()}
+                        {new Date(r.recordDate).toLocaleDateString()}
                       </TableCell>
                       <TableCell>
-                        {patient ? `${patient.firstName} ${patient.lastName}` : "—"}
+                        {r.patientName}
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary" className="capitalize">
-                          {r.type.replace("-", " ")}
+                          {r.recordType}
                         </Badge>
                       </TableCell>
                       <TableCell className="max-w-xs">
                         <p className="font-medium truncate">{r.title}</p>
-                        <p className="text-xs text-muted-foreground truncate">{r.summary}</p>
+                        <p className="text-xs text-muted-foreground truncate">{r.description || "—"}</p>
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        {doc?.name || r.doctorId}
+                        {r.createdByName}
                       </TableCell>
-                      <TableCell>
-                        {r.icd10 ? (
-                          <Badge variant="outline" className="font-mono text-xs">
-                            {r.icd10}
-                          </Badge>
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
+                      <TableCell>—</TableCell>
                     </TableRow>
                   )
                 })}
@@ -107,3 +120,4 @@ export default function RecordsPage() {
     </div>
   )
 }
+

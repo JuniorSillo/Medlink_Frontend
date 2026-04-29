@@ -1,24 +1,57 @@
 "use client"
 
-import { useApp } from "@/lib/store"
+import { useEffect, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Package, AlertTriangle, ShoppingCart } from "lucide-react"
 import { toast } from "sonner"
+import { apiRequest } from "@/lib/api-client"
+
+type InventoryItem = {
+  id: number
+  itemName: string
+  category?: string | null
+  quantity: number
+  minimumThreshold: number
+  expiryDate?: string | null
+  unitPrice?: number | null
+  isLowStock: boolean
+}
 
 export default function InventoryPage() {
-  const { inventory, adjustStock } = useApp()
+  const [inventory, setInventory] = useState<InventoryItem[]>([])
 
-  const lowStock = inventory.filter((i) => i.stock <= i.minStock && i.stock > 0)
-  const outOfStock = inventory.filter((i) => i.stock === 0)
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      try {
+        const data = await apiRequest<InventoryItem[]>("/api/inventory")
+        if (!cancelled) setInventory(data ?? [])
+      } catch {}
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
-  const reorder = (name: string, id: string) => {
-    adjustStock(id, 200)
-    toast.success(`Reorder placed for ${name}`, {
-      description: "Requisition submitted to provincial depot. +200 units.",
-    })
+  const lowStock = inventory.filter((i) => i.quantity <= i.minimumThreshold && i.quantity > 0)
+  const outOfStock = inventory.filter((i) => i.quantity === 0)
+
+  const reorder = async (name: string, id: number) => {
+    try {
+      await apiRequest(`/api/inventory/${id}/reorder`, { method: "POST", body: { quantityRequested: 200 } })
+      const data = await apiRequest<InventoryItem[]>("/api/inventory")
+      setInventory(data ?? [])
+      toast.success(`Reorder placed for ${name}`, {
+        description: "Requisition submitted. +200 units requested.",
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to place reorder"
+      toast.error("Failed to place reorder", { description: msg })
+    }
   }
 
   return (
@@ -57,7 +90,7 @@ export default function InventoryPage() {
             <CardTitle className="text-3xl">
               R
               {inventory
-                .reduce((s, i) => s + i.stock * i.costPerUnit, 0)
+                .reduce((s, i) => s + i.quantity * Number(i.unitPrice ?? 0), 0)
                 .toLocaleString("en-ZA", { maximumFractionDigits: 0 })}
             </CardTitle>
           </CardHeader>
@@ -80,12 +113,12 @@ export default function InventoryPage() {
                   className="flex items-center justify-between rounded-lg bg-card p-3"
                 >
                   <div>
-                    <p className="font-medium">{item.name}</p>
+                      <p className="font-medium">{item.itemName}</p>
                     <p className="text-xs text-muted-foreground">
-                      {item.stock} {item.unit} remaining • minimum {item.minStock}
+                      {item.quantity} remaining • minimum {item.minimumThreshold}
                     </p>
                   </div>
-                  <Button size="sm" onClick={() => reorder(item.name, item.id)}>
+                  <Button size="sm" onClick={() => reorder(item.itemName, item.id)}>
                     <ShoppingCart className="w-4 h-4 mr-2" />
                     Reorder
                   </Button>
@@ -115,24 +148,24 @@ export default function InventoryPage() {
             </TableHeader>
             <TableBody>
               {inventory.map((item) => {
-                const isLow = item.stock <= item.minStock && item.stock > 0
+                const isLow = item.quantity <= item.minimumThreshold && item.quantity > 0
                 const expiringSoon =
                   item.expiryDate &&
                   new Date(item.expiryDate).getTime() - Date.now() < 120 * 24 * 60 * 60 * 1000
                 return (
                   <TableRow key={item.id}>
                     <TableCell>
-                      <p className="font-medium">{item.name}</p>
-                      <p className="text-xs text-muted-foreground font-mono">{item.sku}</p>
+                      <p className="font-medium">{item.itemName}</p>
+                      <p className="text-xs text-muted-foreground font-mono">ID {item.id}</p>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground capitalize">
                       {item.category}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {item.stock} {item.unit}
+                      {item.quantity}
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">
-                      {item.minStock}
+                      {item.minimumThreshold}
                     </TableCell>
                     <TableCell className="text-sm">
                       {item.expiryDate ? (
@@ -150,10 +183,10 @@ export default function InventoryPage() {
                       )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      R{item.costPerUnit.toFixed(2)}
+                      R{Number(item.unitPrice ?? 0).toFixed(2)}
                     </TableCell>
                     <TableCell>
-                      {item.stock === 0 ? (
+                      {item.quantity === 0 ? (
                         <Badge variant="destructive">Out</Badge>
                       ) : isLow ? (
                         <Badge className="bg-amber-500 text-white hover:bg-amber-500">Low</Badge>
@@ -171,3 +204,5 @@ export default function InventoryPage() {
     </div>
   )
 }
+
+

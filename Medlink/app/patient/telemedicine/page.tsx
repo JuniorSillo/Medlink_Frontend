@@ -1,7 +1,9 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { useApp, useAuth } from "@/lib/store"
+import { toast } from "sonner"
+import { useAuth } from "@/lib/store"
+import { apiRequest } from "@/lib/api-client"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -9,9 +11,24 @@ import { Input } from "@/components/ui/input"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Video, VideoOff, Mic, MicOff, PhoneOff, Send, Signal, ShieldCheck } from "lucide-react"
 
+type SessionItem = {
+  id: number
+  appointmentId: number
+  patientId: number
+  doctorId: number
+  status: string
+  startedAt?: string | null
+  endedAt?: string | null
+  sessionUrl?: string | null
+}
+
 export default function PatientTelemedicine() {
   const { user } = useAuth()
-  const { users, appointments } = useApp()
+  const patientId = user?.patientId ? Number(user.patientId) : null
+
+  const [loading, setLoading] = useState(true)
+  const [sessions, setSessions] = useState<SessionItem[]>([])
+
   const [inCall, setInCall] = useState(false)
   const [camOn, setCamOn] = useState(true)
   const [micOn, setMicOn] = useState(true)
@@ -20,6 +37,8 @@ export default function PatientTelemedicine() {
   const [draft, setDraft] = useState("")
   const [elapsed, setElapsed] = useState(0)
   const tick = useRef<number | null>(null)
+  const [activeSession, setActiveSession] = useState<SessionItem | null>(null)
+  const [openingSession, setOpeningSession] = useState(false)
 
   useEffect(() => {
     if (inCall) {
@@ -30,11 +49,37 @@ export default function PatientTelemedicine() {
     }
   }, [inCall])
 
-  if (!user?.patientId) return null
+  useEffect(() => {
+    if (!patientId) return
+    let cancelled = false
+    async function load() {
+      setLoading(true)
+      try {
+        const data = await apiRequest<{ sessions: SessionItem[] }>(`/api/telemedicine?patientId=${patientId}`)
+        if (cancelled) return
+        setSessions(data.sessions ?? [])
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to load telemedicine sessions"
+        toast.error("Failed to load telemedicine sessions", { description: msg })
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void load()
+    const interval = window.setInterval(() => {
+      void load()
+    }, 20000)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
+  }, [patientId])
 
-  const telemedAppts = appointments.filter((a) => a.patientId === user.patientId && a.type === "telemedicine")
-  const nextAppt = telemedAppts.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())[0]
-  const doctor = users.find((u) => u.id === nextAppt?.doctorId) || users.find((u) => u.role === "doctor")
+  if (!patientId) return null
+
+  const nextSession = sessions
+    .slice()
+    .sort((a, b) => new Date(b.startedAt ?? 0).getTime() - new Date(a.startedAt ?? 0).getTime())[0]
 
   const format = (s: number) => {
     const m = Math.floor(s / 60)
@@ -48,10 +93,11 @@ export default function PatientTelemedicine() {
     setMessages([
       {
         from: "doctor",
-        text: `Hello ${user.name.split(" ")[0]}, can you see and hear me okay?`,
+        text: `Hello ${user?.name.split(" ")[0] ?? "there"}, can you see and hear me okay?`,
         at: new Date().toISOString(),
       },
     ])
+    if (nextSession) setActiveSession(nextSession)
   }
 
   const endCall = () => {
@@ -73,6 +119,30 @@ export default function PatientTelemedicine() {
         },
       ])
     }, 1200)
+  }
+
+  const openSecureSession = async () => {
+    if (!nextSession) return
+    try {
+      setOpeningSession(true)
+      let sessionUrl = nextSession.sessionUrl ?? null
+      if (!sessionUrl) {
+        const details = await apiRequest<{ sessionUrl?: string | null }>(`/api/telemedicine/${nextSession.id}`)
+        sessionUrl = details.sessionUrl ?? null
+      }
+      if (!sessionUrl) {
+        toast.error("Session link not available yet", {
+          description: "Your doctor may need to start the session first.",
+        })
+        return
+      }
+      window.open(sessionUrl, "_blank", "noopener,noreferrer")
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to open session"
+      toast.error("Failed to open session", { description: msg })
+    } finally {
+      setOpeningSession(false)
+    }
   }
 
   return (
@@ -103,9 +173,11 @@ export default function PatientTelemedicine() {
           <CardHeader>
             <CardTitle>Start a Virtual Visit</CardTitle>
             <CardDescription>
-              {nextAppt
-                ? `Scheduled with ${doctor?.name || "clinician"} on ${new Date(nextAppt.date).toLocaleString("en-ZA")}`
-                : "On-demand consultation available now"}
+              {loading
+                ? "Loading session availability..."
+                : nextSession
+                ? `Latest session status: ${nextSession.status}`
+                : "No telemedicine session has been started by your doctor yet."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -134,9 +206,30 @@ export default function PatientTelemedicine() {
                 </div>
               </div>
             </div>
-            <Button size="lg" className="w-full" onClick={startCall}>
+            {nextSession ? (
+              <Button
+                size="lg"
+                className="w-full"
+                onClick={openSecureSession}
+                disabled={openingSession}
+              >
+                <Video className="mr-2 h-4 w-4" />
+                {openingSession ? "Opening session..." : "Open secure session"}
+              </Button>
+            ) : (
+              <Button size="lg" className="w-full" onClick={startCall}>
+                <Video className="mr-2 h-4 w-4" />
+                Join consultation
+              </Button>
+            )}
+            {!nextSession?.sessionUrl && (
+              <p className="text-xs text-muted-foreground">
+                Your doctor must start the session first. You can still test your audio/video below.
+              </p>
+            )}
+            <Button size="sm" variant="outline" onClick={startCall}>
               <Video className="mr-2 h-4 w-4" />
-              Join consultation
+              Test local call preview
             </Button>
           </CardContent>
         </Card>
@@ -148,10 +241,12 @@ export default function PatientTelemedicine() {
                 {camOn ? (
                   <div className="text-center">
                     <div className="mx-auto mb-2 flex h-20 w-20 items-center justify-center rounded-full bg-primary/30 text-2xl font-medium">
-                      {doctor?.name.split(" ").map((w) => w[0]).join("") || "DR"}
+                      DR
                     </div>
-                    <div className="font-medium">{doctor?.name || "Dr. Available"}</div>
-                    <div className="text-xs opacity-70">{doctor?.department || "General Practice"}</div>
+                    <div className="font-medium">Clinician session</div>
+                    <div className="text-xs opacity-70">
+                      {activeSession ? `Session #${activeSession.id}` : "General Practice"}
+                    </div>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2 text-sm opacity-80">

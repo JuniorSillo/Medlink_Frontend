@@ -1,6 +1,6 @@
 "use client"
 
-import { useApp } from "@/lib/store"
+import { useAuth } from "@/lib/store"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,10 +9,32 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Users, Shield, Activity, Server, Lock } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
+import { apiRequest } from "@/lib/api-client"
+
+type AdminUser = {
+  id: number
+  name: string
+  email: string
+  role: string
+  isActive: boolean
+}
+
+type AuditItem = {
+  id: number
+  userId?: number | null
+  userName?: string | null
+  action: string
+  entityType?: string | null
+  entityId?: number | null
+  createdAt: string
+}
 
 export default function AdminPage() {
-  const { currentUser, users, audit } = useApp()
+  const { user: currentUser } = useAuth()
+  const [users, setUsers] = useState<AdminUser[]>([])
+  const [audit, setAudit] = useState<AuditItem[]>([])
+  const [stats, setStats] = useState<{ activeUsers: number; auditEvents: number } | null>(null)
   const router = useRouter()
 
   useEffect(() => {
@@ -22,6 +44,28 @@ export default function AdminPage() {
   }, [currentUser, router])
 
   if (!currentUser || currentUser.role !== "admin") return null
+
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== "admin") return
+    let cancelled = false
+    async function load() {
+      try {
+        const [userPage, auditPage, systemStats] = await Promise.all([
+          apiRequest<{ data: AdminUser[] }>("/api/admin/users?page=1&limit=200"),
+          apiRequest<{ data: AuditItem[] }>("/api/admin/audit-logs?page=1&limit=50"),
+          apiRequest<{ activeUsers: number; auditEvents: number }>("/api/admin/system-stats"),
+        ])
+        if (cancelled) return
+        setUsers(userPage.data ?? [])
+        setAudit(auditPage.data ?? [])
+        setStats(systemStats)
+      } catch {}
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [currentUser])
 
   const recentAudit = audit.slice(0, 10)
 
@@ -54,7 +98,7 @@ export default function AdminPage() {
             <CardDescription className="flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5" /> Active Users
             </CardDescription>
-            <CardTitle className="text-3xl">{users.length}</CardTitle>
+            <CardTitle className="text-3xl">{stats?.activeUsers ?? users.filter((u) => u.isActive).length}</CardTitle>
           </CardHeader>
         </Card>
         <Card>
@@ -76,7 +120,7 @@ export default function AdminPage() {
             <CardDescription className="flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5" /> Audit Events
             </CardDescription>
-            <CardTitle className="text-3xl">{audit.length}</CardTitle>
+            <CardTitle className="text-3xl">{stats?.auditEvents ?? audit.length}</CardTitle>
           </CardHeader>
         </Card>
       </div>
@@ -124,8 +168,8 @@ export default function AdminPage() {
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary" className="gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-success" />
-                        Active
+                        <span className={`w-1.5 h-1.5 rounded-full ${u.isActive ? "bg-success" : "bg-muted-foreground"}`} />
+                        {u.isActive ? "Active" : "Inactive"}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
@@ -148,7 +192,7 @@ export default function AdminPage() {
           <CardContent>
             <div className="flex flex-col gap-2">
               {recentAudit.map((a) => {
-                const actor = users.find((u) => u.id === a.actorId)
+                const actor = users.find((u) => u.id === a.userId)
                 return (
                   <div
                     key={a.id}
@@ -156,29 +200,24 @@ export default function AdminPage() {
                   >
                     <div
                       className={`w-2 h-2 rounded-full mt-1.5 ${
-                        a.severity === "critical"
-                          ? "bg-destructive"
-                          : a.severity === "warning"
-                            ? "bg-amber-500"
-                            : "bg-muted-foreground"
+                        "bg-muted-foreground"
                       }`}
                     />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium">
                         {a.action.replace(/_/g, " ")}
-                        {a.target ? (
+                        {a.entityId ? (
                           <span className="font-mono text-xs text-muted-foreground ml-2">
-                            → {a.target}
+                            → {a.entityType} #{a.entityId}
                           </span>
                         ) : null}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {actor?.name || a.actorId}
-                        {a.details ? ` • ${a.details}` : ""}
+                        {actor?.name || a.userName || "System"}
                       </p>
                     </div>
                     <span className="text-xs text-muted-foreground whitespace-nowrap">
-                      {new Date(a.timestamp).toLocaleTimeString("en-US", {
+                      {new Date(a.createdAt).toLocaleTimeString("en-US", {
                         hour: "2-digit",
                         minute: "2-digit",
                       })}
@@ -193,3 +232,4 @@ export default function AdminPage() {
     </div>
   )
 }
+

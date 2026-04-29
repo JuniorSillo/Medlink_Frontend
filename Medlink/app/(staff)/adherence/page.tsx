@@ -1,36 +1,51 @@
 "use client"
 
-import { useApp } from "@/lib/store"
+import { useEffect, useMemo, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { MessageSquare, Phone, TrendingDown, AlertCircle } from "lucide-react"
 import { toast } from "sonner"
+import { apiRequest } from "@/lib/api-client"
 
-// Group adherence logs by prescription and compute compliance %.
-function useAdherenceByPrescription() {
-  const { adherence, prescriptions, patients } = useApp()
-  const rows = prescriptions.map((rx) => {
-    const logs = adherence.filter((a) => a.prescriptionId === rx.id)
-    const total = logs.length
-    const taken = logs.filter((a) => a.taken).length
-    const pct = total === 0 ? 100 : Math.round((taken / total) * 100)
-    const patient = patients.find((p) => p.id === rx.patientId)
-    return { rx, patient, pct, total }
-  })
-  return rows
+type AdherenceItem = {
+  id: number
+  patientId: number
+  patientName: string
+  prescriptionId: number
+  drugName: string
+  adherencePercentage?: number | null
+  status: string
 }
 
 export default function AdherencePage() {
-  const rows = useAdherenceByPrescription()
+  const [rows, setRows] = useState<AdherenceItem[]>([])
 
-  const flagged = rows
-    .filter((r) => r.patient && r.rx.status === "active" && r.pct < 80 && r.total > 0)
-    .sort((a, b) => a.pct - b.pct)
-  const active = rows.filter((r) => r.rx.status === "active" && r.total > 0)
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      try {
+        const data = await apiRequest<AdherenceItem[]>("/api/adherence")
+        if (!cancelled) setRows(data ?? [])
+      } catch {}
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const flagged = useMemo(
+    () =>
+      rows
+        .filter((r) => (r.adherencePercentage ?? 0) < 80)
+        .sort((a, b) => (a.adherencePercentage ?? 0) - (b.adherencePercentage ?? 0)),
+    [rows],
+  )
+  const active = rows.filter((r) => r.status.toLowerCase() !== "poor")
   const avg = active.length
-    ? Math.round(active.reduce((s, r) => s + r.pct, 0) / active.length)
+    ? Math.round(active.reduce((s, r) => s + Number(r.adherencePercentage ?? 0), 0) / active.length)
     : 0
 
   const sendSMS = (name: string) => {
@@ -98,18 +113,20 @@ export default function AdherencePage() {
                 All patients within target
               </p>
             )}
-            {flagged.map(({ rx, patient, pct }) => (
+            {flagged.map((r) => {
+              const pct = Math.round(Number(r.adherencePercentage ?? 0))
+              return (
               <div
-                key={rx.id}
+                key={r.id}
                 className="flex flex-col md:flex-row md:items-center gap-4 rounded-lg border border-border bg-card p-4"
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     <p className="font-medium truncate">
-                      {patient!.firstName} {patient!.lastName}
+                      {r.patientName}
                     </p>
                     <Badge variant="outline" className="text-xs">
-                      {patient!.fileNumber}
+                      #{r.patientId}
                     </Badge>
                     {pct < 50 && (
                       <Badge variant="destructive" className="text-xs">
@@ -118,7 +135,7 @@ export default function AdherencePage() {
                     )}
                   </div>
                   <p className="text-sm text-muted-foreground truncate">
-                    {rx.medications.map((m) => m.name).join(", ")}
+                    {r.drugName}
                   </p>
                   <div className="flex items-center gap-3 mt-2">
                     <Progress value={pct} className="h-1.5 flex-1 max-w-xs" />
@@ -130,21 +147,22 @@ export default function AdherencePage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => sendSMS(patient!.firstName)}
+                    onClick={() => sendSMS(r.patientName)}
                   >
                     <MessageSquare className="w-4 h-4 mr-2" />
                     SMS
                   </Button>
-                  <Button size="sm" onClick={() => scheduleCall(patient!.firstName)}>
+                  <Button size="sm" onClick={() => scheduleCall(r.patientName)}>
                     <Phone className="w-4 h-4 mr-2" />
                     Call
                   </Button>
                 </div>
               </div>
-            ))}
+            )})}
           </div>
         </CardContent>
       </Card>
     </div>
   )
 }
+

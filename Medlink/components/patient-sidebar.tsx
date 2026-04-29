@@ -88,9 +88,12 @@ export function PatientSidebar() {
             variant="ghost"
             size="icon"
             aria-label="Sign out"
-            onClick={() => {
-              logout()
-              router.push("/login")
+            onClick={async () => {
+              try {
+                await logout()
+              } finally {
+                router.push("/login")
+              }
             }}
           >
             <LogOut className="h-4 w-4" />
@@ -100,3 +103,4 @@ export function PatientSidebar() {
     </Sidebar>
   )
 }
+

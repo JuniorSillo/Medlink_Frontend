@@ -4,13 +4,11 @@ import { useState } from "react"
 import {
   CreditCard,
   Download,
-  Eye,
   Plus,
   CheckCircle2,
   Clock,
   AlertCircle,
   DollarSign,
-  Calendar,
   FileText,
 } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -177,7 +175,7 @@ export default function PortalBillingPage() {
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Outstanding Balance</p>
-                <p className="text-2xl font-bold">${pendingAmount}</p>
+                <p className="text-2xl font-bold">R{pendingAmount}</p>
               </div>
             </div>
           </CardContent>
@@ -191,7 +189,7 @@ export default function PortalBillingPage() {
               <div>
                 <p className="text-sm text-muted-foreground">Paid This Year</p>
                 <p className="text-2xl font-bold">
-                  ${invoices
+                  R{invoices
                     .filter((inv) => inv.status === "paid")
                     .reduce((sum, inv) => sum + inv.amount, 0)}
                 </p>
@@ -247,7 +245,7 @@ export default function PortalBillingPage() {
                       <TableCell>{invoice.date}</TableCell>
                       <TableCell>{invoice.dueDate}</TableCell>
                       <TableCell className="text-right font-medium">
-                        ${invoice.amount}
+                        R{invoice.amount}
                       </TableCell>
                       <TableCell>{getStatusBadge(invoice.status)}</TableCell>
                       <TableCell>
@@ -383,7 +381,7 @@ export default function PortalBillingPage() {
                       Due: {selectedInvoice.dueDate}
                     </p>
                   </div>
-                  <p className="text-xl font-bold">${selectedInvoice.amount}</p>
+                  <p className="text-xl font-bold">R{selectedInvoice.amount}</p>
                 </div>
               </div>
 
@@ -409,7 +407,7 @@ export default function PortalBillingPage() {
               Cancel
             </Button>
             <Button onClick={handlePayment}>
-              Pay ${selectedInvoice?.amount}
+              Pay R{selectedInvoice?.amount}
             </Button>
           </DialogFooter>
         </DialogContent>

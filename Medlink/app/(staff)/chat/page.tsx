@@ -1,7 +1,6 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
-import { useApp } from "@/lib/store"
+import { useState, useRef, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -9,15 +8,73 @@ import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Send, Circle } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { apiRequest } from "@/lib/api-client"
+import { useAuth } from "@/lib/store"
+import { toast } from "sonner"
+
+type MessageItem = {
+  id: number
+  senderId: number
+  senderName: string
+  recipientId: number
+  recipientName: string
+  content: string
+  isRead: boolean
+  createdAt: string
+}
 
 export default function ChatPage() {
-  const { conversations, messages, users, currentUser, sendMessage } = useApp()
-  const [activeId, setActiveId] = useState<string>(conversations[0]?.id || "")
+  const { user } = useAuth()
+  const [messages, setMessages] = useState<MessageItem[]>([])
+  const [activePeerId, setActivePeerId] = useState<number | null>(null)
   const [text, setText] = useState("")
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  const conversation = conversations.find((c) => c.id === activeId)
-  const convoMessages = messages.filter((m) => m.conversationId === activeId)
+  const currentUserId = Number(user?.id ?? 0)
+
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      try {
+        const data = await apiRequest<MessageItem[]>("/api/messages?limit=200")
+        if (!cancelled) setMessages(data ?? [])
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to load messages"
+        toast.error("Failed to load messages", { description: msg })
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const conversations = useMemo(() => {
+    const map = new Map<number, { peerId: number; peerName: string; lastAt: string }>()
+    for (const m of messages) {
+      const peerId = m.senderId === currentUserId ? m.recipientId : m.senderId
+      const peerName = m.senderId === currentUserId ? m.recipientName : m.senderName
+      const prev = map.get(peerId)
+      if (!prev || new Date(m.createdAt) > new Date(prev.lastAt)) {
+        map.set(peerId, { peerId, peerName, lastAt: m.createdAt })
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => new Date(b.lastAt).getTime() - new Date(a.lastAt).getTime())
+  }, [messages, currentUserId])
+
+  useEffect(() => {
+    if (!activePeerId && conversations.length) setActivePeerId(conversations[0].peerId)
+  }, [activePeerId, conversations])
+
+  const convoMessages = messages
+    .filter((m) => {
+      if (!activePeerId) return false
+      return (
+        (m.senderId === currentUserId && m.recipientId === activePeerId) ||
+        (m.senderId === activePeerId && m.recipientId === currentUserId)
+      )
+    })
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
 
   useEffect(() => {
     // scroll to bottom on new message
@@ -25,13 +82,30 @@ export default function ChatPage() {
     if (el) el.scrollTop = el.scrollHeight
   }, [convoMessages.length])
 
-  const send = () => {
-    if (!text.trim() || !currentUser) return
-    sendMessage(activeId, text)
-    setText("")
+  const send = async () => {
+    if (!text.trim() || !activePeerId) return
+    try {
+      await apiRequest("/api/messages", {
+        method: "POST",
+        body: {
+          recipientId: activePeerId,
+          content: text.trim(),
+          messageType: "Text",
+          priority: "Medium",
+          category: "Other",
+          appointmentId: null,
+        },
+      })
+      const data = await apiRequest<MessageItem[]>("/api/messages?limit=200")
+      setMessages(data ?? [])
+      setText("")
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to send message"
+      toast.error("Failed to send message", { description: msg })
+    }
   }
 
-  const userById = (id: string) => users.find((u) => u.id === id)
+  const activeConversation = conversations.find((c) => c.peerId === activePeerId)
 
   return (
     <div className="flex h-[calc(100vh-4rem)]">
@@ -43,27 +117,31 @@ export default function ChatPage() {
         <ScrollArea className="flex-1">
           <div className="flex flex-col gap-1 p-2">
             {conversations.map((c) => {
-              const last = messages.filter((m) => m.conversationId === c.id).slice(-1)[0]
-              const unread = messages.filter(
-                (m) => m.conversationId === c.id && !m.read && m.senderId !== currentUser?.id,
-              ).length
+              const convo = messages
+                .filter((m) => {
+                  const peerId = m.senderId === currentUserId ? m.recipientId : m.senderId
+                  return peerId === c.peerId
+                })
+                .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+              const last = convo[convo.length - 1]
+              const unread = convo.filter((m) => !m.isRead && m.senderId !== currentUserId).length
               return (
                 <button
-                  key={c.id}
-                  onClick={() => setActiveId(c.id)}
+                  key={c.peerId}
+                  onClick={() => setActivePeerId(c.peerId)}
                   className={cn(
                     "w-full rounded-md px-3 py-2 text-left text-sm transition-colors flex items-start gap-2",
-                    activeId === c.id
+                    activePeerId === c.peerId
                       ? "bg-accent text-accent-foreground"
                       : "text-foreground hover:bg-accent/50",
                   )}
                 >
                   <span className="text-muted-foreground mt-0.5">
-                    {c.type === "direct" ? "@" : c.type === "group" ? "#" : ">"}
+                    @
                   </span>
                   <span className="flex-1 min-w-0">
                     <span className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{c.title}</span>
+                      <span className="truncate font-medium">{c.peerName}</span>
                       {unread > 0 && (
                         <Badge variant="default" className="h-5 min-w-5 px-1.5 text-[10px]">
                           {unread}
@@ -72,7 +150,7 @@ export default function ChatPage() {
                     </span>
                     {last && (
                       <span className="block truncate text-xs text-muted-foreground mt-0.5">
-                        {last.text}
+                        {last.content}
                       </span>
                     )}
                   </span>
@@ -91,8 +169,8 @@ export default function ChatPage() {
 
       <div className="flex-1 flex flex-col">
         <div className="p-4 border-b border-border bg-card">
-          <h3 className="font-semibold">{conversation?.title}</h3>
-          <p className="text-xs text-muted-foreground capitalize">{conversation?.type} conversation</p>
+          <h3 className="font-semibold">{activeConversation?.peerName || "No conversation selected"}</h3>
+          <p className="text-xs text-muted-foreground capitalize">Direct conversation</p>
         </div>
 
         <div ref={scrollRef} className="flex-1 overflow-y-auto p-4">
@@ -100,8 +178,7 @@ export default function ChatPage() {
             {convoMessages.map((msg, i) => {
               const prev = convoMessages[i - 1]
               const showAvatar = !prev || prev.senderId !== msg.senderId
-              const sender = userById(msg.senderId)
-              const isSelf = msg.senderId === currentUser?.id
+              const isSelf = msg.senderId === currentUserId
               return (
                 <div key={msg.id} className={cn("flex gap-3", isSelf && "flex-row-reverse")}>
                   <div className="w-9">
@@ -113,11 +190,12 @@ export default function ChatPage() {
                             isSelf ? "bg-primary text-primary-foreground" : "bg-primary/10 text-primary",
                           )}
                         >
-                          {sender?.name
+                          {(isSelf ? user?.name ?? "You" : msg.senderName ?? "User")
                             .split(" ")
-                            .map((n) => n[0])
+                            .map((n: string) => n[0] ?? "")
+                            .filter(Boolean)
                             .join("")
-                            .slice(0, 2) || "?"}
+                            .slice(0, 2) || (isSelf ? "ME" : "??")}
                         </AvatarFallback>
                       </Avatar>
                     )}
@@ -131,15 +209,13 @@ export default function ChatPage() {
                         )}
                       >
                         <span className="text-sm font-semibold">
-                          {sender?.name || "Unknown"}
+                          {isSelf ? user?.name || "You" : msg.senderName}
                         </span>
-                        {sender && (
-                          <Badge variant="outline" className="text-[10px] h-4 capitalize">
-                            {sender.role}
-                          </Badge>
-                        )}
+                        <Badge variant="outline" className="text-[10px] h-4 capitalize">
+                          {isSelf ? user?.role || "staff" : "staff"}
+                        </Badge>
                         <span className="text-xs text-muted-foreground">
-                          {new Date(msg.timestamp).toLocaleTimeString("en-US", {
+                          {new Date(msg.createdAt).toLocaleTimeString("en-US", {
                             hour: "2-digit",
                             minute: "2-digit",
                           })}
@@ -152,7 +228,7 @@ export default function ChatPage() {
                         isSelf ? "bg-primary text-primary-foreground" : "bg-muted",
                       )}
                     >
-                      {msg.text}
+                      {msg.content}
                     </p>
                   </div>
                 </div>
@@ -167,7 +243,7 @@ export default function ChatPage() {
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && send()}
-              placeholder={`Message ${conversation?.title}`}
+              placeholder={`Message ${activeConversation?.peerName || "..."}`}
             />
             <Button onClick={send} disabled={!text.trim()}>
               <Send className="w-4 h-4" />

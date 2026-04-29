@@ -31,6 +31,7 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar?: () => void }) {
     .join("")
 
   const criticalCount = patients.filter((p) => p.currentSats === "red" || p.currentSats === "orange").length
+  const profileHref = user.role === "patient" ? "/patient/profile" : "/profile"
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur">
@@ -46,7 +47,7 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar?: () => void }) {
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        {criticalCount > 0 && (
+        {user.role !== "patient" && criticalCount > 0 && (
           <div className="hidden items-center gap-2 rounded-full border border-destructive/30 bg-destructive/5 px-3 py-1 text-xs font-medium text-destructive md:flex">
             <span className="h-2 w-2 animate-pulse rounded-full bg-destructive" />
             {criticalCount} critical patient{criticalCount !== 1 ? "s" : ""}
@@ -77,7 +78,7 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar?: () => void }) {
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>
+            <DropdownMenuItem onClick={() => router.push(profileHref)}>
               <UserCircle2 className="mr-2 h-4 w-4" /> Profile
             </DropdownMenuItem>
             <DropdownMenuItem>
@@ -85,10 +86,13 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar?: () => void }) {
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={() => {
-                logout()
-                router.push("/login")
-                toast.success("Signed out")
+              onClick={async () => {
+                try {
+                  await logout()
+                } finally {
+                  router.push("/login")
+                  toast.success("Signed out")
+                }
               }}
             >
               <LogOut className="mr-2 h-4 w-4" /> Sign out
@@ -99,3 +103,4 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar?: () => void }) {
     </header>
   )
 }
+

@@ -1,7 +1,10 @@
 "use client"
 
-import { useState } from "react"
-import { useApp, useAuth } from "@/lib/store"
+import { useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { toast } from "sonner"
+import { useAuth } from "@/lib/store"
+import { apiRequest } from "@/lib/api-client"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -25,50 +28,157 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Calendar, Clock, Plus, Video, MapPin } from "lucide-react"
-import type { Appointment } from "@/lib/types"
+
+type AppointmentItem = {
+  id: number
+  patientId: number
+  doctorId: number
+  doctorName: string
+  appointmentType: string
+  scheduledTime: string
+  duration: number
+  status: string
+  notes?: string | null
+}
+
+type PrescriptionDoctorSource = {
+  doctorId: number
+  doctorName: string
+}
 
 export default function PatientAppointments() {
+  const searchParams = useSearchParams()
   const { user } = useAuth()
-  const { appointments, addAppointment, updateAppointment, users } = useApp()
+  const patientId = user?.patientId ? Number(user.patientId) : null
 
+  const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
-  const [department, setDepartment] = useState("General Practice")
+  const [appointments, setAppointments] = useState<AppointmentItem[]>([])
+  const [prescriptionDoctors, setPrescriptionDoctors] = useState<PrescriptionDoctorSource[]>([])
+
   const [doctorId, setDoctorId] = useState("")
-  const [type, setType] = useState<Appointment["type"]>("consultation")
+  const [type, setType] = useState("Consultation")
   const [date, setDate] = useState("")
   const [time, setTime] = useState("10:00")
   const [reason, setReason] = useState("")
+  const [saving, setSaving] = useState(false)
 
-  if (!user?.patientId) return null
-  const mine = appointments
-    .filter((a) => a.patientId === user.patientId)
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+  useEffect(() => {
+    const shouldOpen = searchParams.get("open")
+    if (shouldOpen !== "1") return
 
-  const upcoming = mine.filter((a) => a.status === "scheduled" || a.status === "checked-in")
-  const past = mine.filter((a) => a.status === "completed" || a.status === "cancelled" || a.status === "no-show")
+    const reasonParam = searchParams.get("reason")
+    const typeParam = searchParams.get("type")
+    const doctorParam = searchParams.get("doctorId")
 
-  const doctors = users.filter((u) => u.role === "doctor")
+    if (reasonParam) setReason(reasonParam)
+    if (typeParam) setType(typeParam)
+    if (doctorParam) setDoctorId(doctorParam)
+    setOpen(true)
+  }, [searchParams])
 
-  const doctorName = (id: string) => users.find((u) => u.id === id)?.name || "Unassigned"
+  useEffect(() => {
+    if (!patientId) return
+    let cancelled = false
 
-  const submit = () => {
-    if (!user.patientId || !date) return
-    const iso = new Date(`${date}T${time}:00`).toISOString()
-    addAppointment({
-      id: `appt-${Date.now()}`,
-      patientId: user.patientId,
-      doctorId: doctorId || doctors[0]?.id || "u-doc1",
-      date: iso,
-      duration: 30,
-      type,
-      department,
-      reason,
-      status: "scheduled",
-    })
-    setOpen(false)
-    setDate("")
-    setReason("")
+    async function load() {
+      setLoading(true)
+      try {
+        const [data, prescriptions] = await Promise.all([
+          apiRequest<AppointmentItem[]>(`/api/appointments?patientId=${patientId}`),
+          apiRequest<PrescriptionDoctorSource[]>(`/api/prescriptions?patientId=${patientId}`),
+        ])
+        if (cancelled) return
+        setAppointments(data)
+        setPrescriptionDoctors(prescriptions ?? [])
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to load appointments"
+        toast.error("Failed to load appointments", { description: msg })
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    load()
+    return () => {
+      cancelled = true
+    }
+  }, [patientId])
+
+  const mine = useMemo(
+    () => appointments.slice().sort((a, b) => new Date(b.scheduledTime).getTime() - new Date(a.scheduledTime).getTime()),
+    [appointments],
+  )
+
+  const upcoming = mine.filter((a) => {
+    const s = a.status.toLowerCase()
+    return s === "scheduled" || s === "confirmed" || s === "inprogress" || s === "in-progress"
+  })
+  const past = mine.filter((a) => {
+    const s = a.status.toLowerCase()
+    return s === "completed" || s === "cancelled" || s === "noshow" || s === "no-show"
+  })
+
+  const knownDoctors = useMemo(() => {
+    const unique = new Map<number, string>()
+    for (const a of appointments) {
+      unique.set(a.doctorId, a.doctorName)
+    }
+    for (const p of prescriptionDoctors) {
+      unique.set(p.doctorId, p.doctorName)
+    }
+    return Array.from(unique.entries()).map(([id, name]) => ({ id, name }))
+  }, [appointments, prescriptionDoctors])
+
+  const doctorName = (id: number) => knownDoctors.find((d) => d.id === id)?.name || `Doctor #${id}`
+
+  const submit = async () => {
+    if (!patientId || !date || !doctorId) return
+    setSaving(true)
+    try {
+      const scheduledTime = new Date(`${date}T${time}:00`).toISOString()
+      const payload = {
+        patientId,
+        doctorId: Number(doctorId),
+        appointmentType: type,
+        scheduledTime,
+        duration: 30,
+        notes: reason || null,
+      }
+      await apiRequest("/api/appointments", { method: "POST", body: payload })
+
+      const refreshed = await apiRequest<AppointmentItem[]>(`/api/appointments?patientId=${patientId}`)
+      setAppointments(refreshed)
+
+      toast.success("Appointment booked")
+      setOpen(false)
+      setDate("")
+      setReason("")
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to book appointment"
+      toast.error("Failed to book appointment", { description: msg })
+    } finally {
+      setSaving(false)
+    }
   }
+
+  const cancelAppointment = async (id: number) => {
+    try {
+      await apiRequest(`/api/appointments/${id}/cancel`, {
+        method: "PUT",
+        body: { cancellationReason: "Cancelled by patient via portal" },
+      })
+      if (!patientId) return
+      const refreshed = await apiRequest<AppointmentItem[]>(`/api/appointments?patientId=${patientId}`)
+      setAppointments(refreshed)
+      toast.success("Appointment cancelled")
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to cancel appointment"
+      toast.error("Failed to cancel appointment", { description: msg })
+    }
+  }
+
+  if (!patientId) return null
 
   return (
     <div className="space-y-6">
@@ -87,39 +197,37 @@ export default function PatientAppointments() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Book New Appointment</DialogTitle>
-              <DialogDescription>Choose a department, doctor, and time slot.</DialogDescription>
+              <DialogDescription>Choose doctor, type, and time slot.</DialogDescription>
             </DialogHeader>
             <div className="grid gap-3">
-              <div className="grid gap-1">
-                <Label htmlFor="dept">Department</Label>
-                <Select value={department} onValueChange={setDepartment}>
-                  <SelectTrigger id="dept">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="General Practice">General Practice</SelectItem>
-                    <SelectItem value="Cardiology">Cardiology</SelectItem>
-                    <SelectItem value="Paediatrics">Paediatrics</SelectItem>
-                    <SelectItem value="Maternity">Maternity</SelectItem>
-                    <SelectItem value="HIV/TB Clinic">HIV/TB Clinic</SelectItem>
-                    <SelectItem value="Chronic Care">Chronic Care</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
               <div className="grid gap-1">
                 <Label htmlFor="doctor">Doctor</Label>
                 <Select value={doctorId} onValueChange={setDoctorId}>
                   <SelectTrigger id="doctor">
-                    <SelectValue placeholder="Any available" />
+                    <SelectValue placeholder="Select doctor" />
                   </SelectTrigger>
                   <SelectContent>
-                    {doctors.map((d) => (
-                      <SelectItem key={d.id} value={d.id}>
-                        {d.name} {d.department ? `— ${d.department}` : ""}
+                    {knownDoctors.map((d) => (
+                      <SelectItem key={d.id} value={String(d.id)}>
+                        {d.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                {knownDoctors.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    No doctors in your history yet. Enter a doctor ID from your clinic.
+                  </p>
+                )}
+                {knownDoctors.length === 0 && (
+                  <Input
+                    id="doctor-id"
+                    inputMode="numeric"
+                    placeholder="Doctor ID (e.g. 12)"
+                    value={doctorId}
+                    onChange={(e) => setDoctorId(e.target.value.replace(/\D/g, ""))}
+                  />
+                )}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="grid gap-1">
@@ -133,16 +241,15 @@ export default function PatientAppointments() {
               </div>
               <div className="grid gap-1">
                 <Label htmlFor="type">Type</Label>
-                <Select value={type} onValueChange={(v) => setType(v as Appointment["type"])}>
+                <Select value={type} onValueChange={setType}>
                   <SelectTrigger id="type">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="consultation">In-person consultation</SelectItem>
-                    <SelectItem value="follow-up">Follow-up</SelectItem>
-                    <SelectItem value="telemedicine">Telemedicine</SelectItem>
-                    <SelectItem value="lab">Lab</SelectItem>
-                    <SelectItem value="imaging">Imaging</SelectItem>
+                    <SelectItem value="Consultation">Consultation</SelectItem>
+                    <SelectItem value="FollowUp">Follow-up</SelectItem>
+                    <SelectItem value="Telemedicine">Telemedicine</SelectItem>
+                    <SelectItem value="Procedure">Procedure</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -160,8 +267,8 @@ export default function PatientAppointments() {
               <Button variant="outline" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button onClick={submit} disabled={!date || !reason}>
-                Book
+              <Button onClick={submit} disabled={!date || !reason || !doctorId || saving}>
+                {saving ? "Booking..." : "Book"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -174,6 +281,7 @@ export default function PatientAppointments() {
           <CardDescription>{upcoming.length} scheduled</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          {loading && <p className="text-sm text-muted-foreground">Loading appointments...</p>}
           {upcoming.length === 0 && <p className="text-sm text-muted-foreground">No upcoming appointments.</p>}
           {upcoming.map((a) => (
             <div
@@ -182,19 +290,19 @@ export default function PatientAppointments() {
             >
               <div className="flex items-start gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10 text-primary">
-                  {a.type === "telemedicine" ? <Video className="h-5 w-5" /> : <Calendar className="h-5 w-5" />}
+                  {a.appointmentType.toLowerCase() === "telemedicine" ? <Video className="h-5 w-5" /> : <Calendar className="h-5 w-5" />}
                 </div>
                 <div>
-                  <div className="font-medium">{a.department}</div>
+                  <div className="font-medium">{a.appointmentType}</div>
                   <div className="text-sm text-muted-foreground">with {doctorName(a.doctorId)}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">{a.reason}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">{a.notes || "—"}</div>
                 </div>
               </div>
               <div className="flex items-center gap-3">
                 <div className="text-right text-sm">
                   <div className="flex items-center gap-1 justify-end">
                     <Clock className="h-3 w-3" />
-                    {new Date(a.date).toLocaleString("en-ZA", {
+                    {new Date(a.scheduledTime).toLocaleString("en-ZA", {
                       day: "2-digit",
                       month: "short",
                       hour: "2-digit",
@@ -202,13 +310,13 @@ export default function PatientAppointments() {
                     })}
                   </div>
                   <Badge variant="outline" className="mt-1">
-                    {a.type}
+                    {a.status}
                   </Badge>
                 </div>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => updateAppointment(a.id, { status: "cancelled" })}
+                  onClick={() => cancelAppointment(a.id)}
                 >
                   Cancel
                 </Button>
@@ -229,9 +337,9 @@ export default function PatientAppointments() {
               <div className="flex items-center gap-3">
                 <MapPin className="h-4 w-4 text-muted-foreground" />
                 <div>
-                  <div className="font-medium">{a.department}</div>
+                  <div className="font-medium">{a.appointmentType}</div>
                   <div className="text-xs text-muted-foreground">
-                    {new Date(a.date).toLocaleDateString("en-ZA")} &middot; {doctorName(a.doctorId)}
+                    {new Date(a.scheduledTime).toLocaleDateString("en-ZA")} &middot; {doctorName(a.doctorId)}
                   </div>
                 </div>
               </div>
@@ -243,3 +351,4 @@ export default function PatientAppointments() {
     </div>
   )
 }
+

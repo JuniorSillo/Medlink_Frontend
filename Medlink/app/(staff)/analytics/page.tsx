@@ -1,6 +1,6 @@
 "use client"
 
-import { useApp } from "@/lib/store"
+import { useEffect, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import {
@@ -16,41 +16,48 @@ import {
   PieChart,
 } from "recharts"
 import { TrendingUp, Users, Clock, Activity } from "lucide-react"
-
-// Synthesized analytics derived from mock store data
-function useAnalytics() {
-  const { patients, appointments, prescriptions, records } = useApp()
-  const dailyVisits = Array.from({ length: 7 }).map((_, i) => {
-    const d = new Date()
-    d.setDate(d.getDate() - (6 - i))
-    return {
-      date: d.toLocaleDateString("en-ZA", { weekday: "short" }),
-      visits: 30 + Math.floor(Math.sin(i * 0.9) * 8) + Math.floor(Math.random() * 6) + i,
-    }
-  })
-
-  const diseaseBurden = [
-    { disease: "TB", cases: 42 },
-    { disease: "HIV", cases: 78 },
-    { disease: "Diabetes", cases: 95 },
-    { disease: "Hypertension", cases: 134 },
-    { disease: "Asthma", cases: 56 },
-    { disease: "Malaria", cases: 12 },
-    { disease: "Trauma", cases: 38 },
-  ]
-
-  return { dailyVisits, diseaseBurden, patients, appointments, prescriptions, records }
-}
+import { apiRequest } from "@/lib/api-client"
 
 export default function AnalyticsPage() {
-  const { dailyVisits, diseaseBurden, patients, prescriptions } = useAnalytics()
+  const [summary, setSummary] = useState({ totalPatients: 0, totalAppointments: 0, totalPrescriptions: 0 })
+  const [dailyVisits, setDailyVisits] = useState<Array<{ date: string; visits: number }>>([])
+  const [triageDistribution, setTriageDistribution] = useState<Array<{ level: string; value: number; color: string }>>([])
+  const [diseaseBurden, setDiseaseBurden] = useState<Array<{ disease: string; cases: number }>>([])
+  const [waitTimes, setWaitTimes] = useState({ averageMinutes: 0 })
+  const [treatmentSuccess, setTreatmentSuccess] = useState({ successRate: 0 })
 
-  const satsDistribution = [
-    { level: "Red", value: patients.filter((p) => p.currentSats === "red").length, color: "var(--sats-red)" },
-    { level: "Orange", value: patients.filter((p) => p.currentSats === "orange").length, color: "var(--sats-orange)" },
-    { level: "Yellow", value: patients.filter((p) => p.currentSats === "yellow").length, color: "var(--sats-yellow)" },
-    { level: "Green", value: patients.filter((p) => p.currentSats === "green").length, color: "var(--sats-green)" },
-  ]
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      try {
+        const [s, dv, td, db, wt, ts] = await Promise.all([
+          apiRequest<{ totalPatients: number; totalAppointments: number; totalPrescriptions: number }>("/api/analytics/summary"),
+          apiRequest<{ data: Array<{ date: string; visits: number }> }>("/api/analytics/daily-visits?days=7"),
+          apiRequest<{ distribution: Array<{ priority: string; count: number }> }>("/api/analytics/triage-distribution"),
+          apiRequest<{ burden: Array<{ type: string; count: number }> }>("/api/analytics/disease-burden?days=30"),
+          apiRequest<{ averageMinutes: number }>("/api/analytics/wait-times"),
+          apiRequest<{ successRate: number }>("/api/analytics/treatment-success"),
+        ])
+        if (cancelled) return
+        setSummary(s)
+        setDailyVisits((dv.data ?? []).map((x) => ({ date: new Date(x.date).toLocaleDateString("en-ZA", { weekday: "short" }), visits: x.visits })))
+        setTriageDistribution(
+          (td.distribution ?? []).map((x, idx) => ({
+            level: x.priority || "Unknown",
+            value: x.count,
+            color: ["var(--sats-red)", "var(--sats-orange)", "var(--sats-yellow)", "var(--sats-green)"][idx % 4],
+          })),
+        )
+        setDiseaseBurden((db.burden ?? []).map((x) => ({ disease: x.type, cases: x.count })))
+        setWaitTimes({ averageMinutes: wt.averageMinutes ?? 0 })
+        setTreatmentSuccess({ successRate: ts.successRate ?? 0 })
+      } catch {}
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   return (
     <div className="flex flex-col gap-6 p-6 md:p-8">
@@ -77,7 +84,7 @@ export default function AnalyticsPage() {
             <CardDescription className="flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5" /> Avg Wait
             </CardDescription>
-            <CardTitle className="text-3xl">42m</CardTitle>
+            <CardTitle className="text-3xl">{Math.round(waitTimes.averageMinutes)}m</CardTitle>
           </CardHeader>
         </Card>
         <Card>
@@ -85,9 +92,7 @@ export default function AnalyticsPage() {
             <CardDescription className="flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5" /> Active Prescriptions
             </CardDescription>
-            <CardTitle className="text-3xl">
-              {prescriptions.filter((p) => p.status === "active").length}
-            </CardTitle>
+            <CardTitle className="text-3xl">{summary.totalPrescriptions}</CardTitle>
           </CardHeader>
         </Card>
         <Card>
@@ -95,7 +100,7 @@ export default function AnalyticsPage() {
             <CardDescription className="flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5" /> Treatment Success
             </CardDescription>
-            <CardTitle className="text-3xl">87%</CardTitle>
+            <CardTitle className="text-3xl">{Math.round(treatmentSuccess.successRate)}%</CardTitle>
           </CardHeader>
         </Card>
       </div>
@@ -139,8 +144,8 @@ export default function AnalyticsPage() {
               className="h-[260px] w-full"
             >
               <PieChart>
-                <Pie data={satsDistribution} dataKey="value" nameKey="level" outerRadius={90} label>
-                  {satsDistribution.map((entry) => (
+                <Pie data={triageDistribution} dataKey="value" nameKey="level" outerRadius={90} label>
+                  {triageDistribution.map((entry) => (
                     <Cell key={entry.level} fill={entry.color} />
                   ))}
                 </Pie>
@@ -174,3 +179,4 @@ export default function AnalyticsPage() {
     </div>
   )
 }
+

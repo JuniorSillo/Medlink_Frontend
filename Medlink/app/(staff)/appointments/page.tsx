@@ -1,7 +1,6 @@
 "use client"
 
-import { useState } from "react"
-import { useApp } from "@/lib/store"
+import { useEffect, useMemo, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -18,51 +17,108 @@ import {
 } from "@/components/ui/dialog"
 import { Clock, Plus, Video, MapPin } from "lucide-react"
 import { toast } from "sonner"
-import type { Appointment } from "@/lib/types"
+import { apiRequest } from "@/lib/api-client"
+
+type AppointmentItem = {
+  id: number
+  patientId: number
+  patientName: string
+  doctorId: number
+  doctorName: string
+  appointmentType: string
+  scheduledTime: string
+  duration: number
+  status: string
+  notes?: string | null
+}
+
+type PatientListItem = {
+  id: number
+  firstName: string
+  lastName: string
+}
 
 export default function AppointmentsPage() {
-  const { appointments, patients, users, addAppointment } = useApp()
+  const [loading, setLoading] = useState(true)
+  const [appointments, setAppointments] = useState<AppointmentItem[]>([])
+  const [patients, setPatients] = useState<PatientListItem[]>([])
   const [open, setOpen] = useState(false)
-  const doctors = users.filter((u) => u.role === "doctor")
+  const doctors = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const a of appointments) map.set(a.doctorId, a.doctorName)
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }))
+  }, [appointments])
 
   const [form, setForm] = useState({
     patientId: "",
-    doctorId: doctors[0]?.id || "",
+    doctorId: "",
     date: "",
     duration: 30,
-    type: "consultation" as Appointment["type"],
-    department: "General",
+    type: "Consultation",
     reason: "",
   })
 
-  const sorted = [...appointments].sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-  )
-  const today = new Date().toDateString()
-  const todays = sorted.filter((a) => new Date(a.date).toDateString() === today)
-  const future = sorted.filter((a) => new Date(a.date) > new Date())
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      setLoading(true)
+      try {
+        const [appts, patientPage] = await Promise.all([
+          apiRequest<AppointmentItem[]>("/api/appointments"),
+          apiRequest<{ data: PatientListItem[] }>("/api/patients?page=1&limit=200"),
+        ])
+        if (cancelled) return
+        setAppointments(appts ?? [])
+        setPatients(patientPage.data ?? [])
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to load appointments"
+        toast.error("Failed to load appointments", { description: msg })
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
-  const handleBook = () => {
+  useEffect(() => {
+    if (form.doctorId || doctors.length === 0) return
+    setForm((prev) => ({ ...prev, doctorId: String(doctors[0].id) }))
+  }, [doctors, form.doctorId])
+
+  const sorted = [...appointments].sort((a, b) => new Date(a.scheduledTime).getTime() - new Date(b.scheduledTime).getTime())
+  const today = new Date().toDateString()
+  const todays = sorted.filter((a) => new Date(a.scheduledTime).toDateString() === today)
+  const future = sorted.filter((a) => new Date(a.scheduledTime) > new Date())
+
+  const handleBook = async () => {
     if (!form.patientId || !form.date || !form.doctorId) {
       toast.error("Patient, doctor and date are required")
       return
     }
-    addAppointment({
-      id: `ap-${Date.now()}`,
-      patientId: form.patientId,
-      doctorId: form.doctorId,
-      date: new Date(form.date).toISOString(),
-      duration: form.duration,
-      type: form.type,
-      department: form.department,
-      reason: form.reason,
-      status: "scheduled",
-    })
-    toast.success("Appointment scheduled", {
-      description: "SMS reminder queued 24h before the visit",
-    })
-    setOpen(false)
-    setForm({ ...form, patientId: "", date: "", reason: "" })
+    try {
+      await apiRequest("/api/appointments", {
+        method: "POST",
+        body: {
+          patientId: Number(form.patientId),
+          doctorId: Number(form.doctorId),
+          appointmentType: form.type,
+          scheduledTime: new Date(form.date).toISOString(),
+          duration: form.duration,
+          notes: form.reason || null,
+        },
+      })
+      const refreshed = await apiRequest<AppointmentItem[]>("/api/appointments")
+      setAppointments(refreshed ?? [])
+      toast.success("Appointment scheduled")
+      setOpen(false)
+      setForm((prev) => ({ ...prev, patientId: "", date: "", reason: "" }))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to schedule appointment"
+      toast.error("Failed to schedule appointment", { description: msg })
+    }
   }
 
   return (
@@ -95,7 +151,7 @@ export default function AppointmentsPage() {
                   </SelectTrigger>
                   <SelectContent>
                     {patients.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
+                      <SelectItem key={p.id} value={String(p.id)}>
                         {p.firstName} {p.lastName}
                       </SelectItem>
                     ))}
@@ -114,7 +170,7 @@ export default function AppointmentsPage() {
                     </SelectTrigger>
                     <SelectContent>
                       {doctors.map((d) => (
-                        <SelectItem key={d.id} value={d.id}>
+                        <SelectItem key={d.id} value={String(d.id)}>
                           {d.name}
                         </SelectItem>
                       ))}
@@ -135,17 +191,16 @@ export default function AppointmentsPage() {
                   <Label>Type</Label>
                   <Select
                     value={form.type}
-                    onValueChange={(v) => setForm({ ...form, type: v as Appointment["type"] })}
+                    onValueChange={(v) => setForm({ ...form, type: v })}
                   >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="consultation">Consultation</SelectItem>
-                      <SelectItem value="follow-up">Follow-up</SelectItem>
-                      <SelectItem value="telemedicine">Telemedicine</SelectItem>
-                      <SelectItem value="lab">Lab</SelectItem>
-                      <SelectItem value="imaging">Imaging</SelectItem>
+                      <SelectItem value="Consultation">Consultation</SelectItem>
+                      <SelectItem value="FollowUp">Follow-up</SelectItem>
+                      <SelectItem value="Telemedicine">Telemedicine</SelectItem>
+                      <SelectItem value="Procedure">Procedure</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -194,7 +249,7 @@ export default function AppointmentsPage() {
           <CardHeader className="pb-3">
             <CardDescription>Telemedicine</CardDescription>
             <CardTitle className="text-3xl">
-              {future.filter((a) => a.type === "telemedicine").length}
+              {future.filter((a) => a.appointmentType.toLowerCase() === "telemedicine").length}
             </CardTitle>
           </CardHeader>
         </Card>
@@ -206,10 +261,9 @@ export default function AppointmentsPage() {
         </CardHeader>
         <CardContent>
           <div className="flex flex-col gap-2">
+            {loading && <p className="text-sm text-muted-foreground">Loading appointments...</p>}
             {sorted.map((apt) => {
-              const patient = patients.find((p) => p.id === apt.patientId)
-              const doc = users.find((u) => u.id === apt.doctorId)
-              const date = new Date(apt.date)
+              const date = new Date(apt.scheduledTime)
               return (
                 <div
                   key={apt.id}
@@ -223,10 +277,10 @@ export default function AppointmentsPage() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-medium truncate">
-                      {patient ? `${patient.firstName} ${patient.lastName}` : "Unknown"}
+                      {apt.patientName}
                     </p>
                     <p className="text-sm text-muted-foreground truncate">
-                      {apt.reason} • {doc?.name} • {apt.department}
+                      {apt.notes || "General consultation"} • {apt.doctorName}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -237,15 +291,15 @@ export default function AppointmentsPage() {
                     })}
                   </div>
                   <Badge
-                    variant={apt.type === "telemedicine" ? "default" : "secondary"}
+                    variant={apt.appointmentType.toLowerCase() === "telemedicine" ? "default" : "secondary"}
                     className="gap-1 capitalize"
                   >
-                    {apt.type === "telemedicine" ? (
+                    {apt.appointmentType.toLowerCase() === "telemedicine" ? (
                       <Video className="w-3 h-3" />
                     ) : (
                       <MapPin className="w-3 h-3" />
                     )}
-                    {apt.type}
+                    {apt.appointmentType}
                   </Badge>
                   <Badge variant="outline" className="capitalize">
                     {apt.status}
@@ -259,3 +313,5 @@ export default function AppointmentsPage() {
     </div>
   )
 }
+
+

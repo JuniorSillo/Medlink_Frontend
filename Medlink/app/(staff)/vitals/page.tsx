@@ -1,39 +1,94 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useApp } from "@/lib/store"
 import { SatsBadge } from "@/components/sats-badge"
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { HeartPulse, Wind, Thermometer, Droplet, Gauge } from "lucide-react"
 import { formatDistanceToNow } from "date-fns"
+import { apiRequest } from "@/lib/api-client"
+
+type VitalSignItem = {
+  id: number
+  patientId: number
+  patientName: string
+  heartRate?: number | null
+  bloodPressureSystolic?: number | null
+  bloodPressureDiastolic?: number | null
+  oxygenSaturation?: number | null
+  temperature?: number | null
+  respiratoryRate?: number | null
+  recordedAt: string
+}
+
+type TrendResponse = {
+  readings: Array<{
+    time: string
+    systolicBp?: number | null
+    diastolicBp?: number | null
+    heartRate?: number | null
+    respiratoryRate?: number | null
+    temperature?: number | null
+    spo2?: number | null
+  }>
+}
 
 export default function VitalsPage() {
-  const { patients, triage } = useApp()
-  const triaged = patients.filter((p) => triage.some((t) => t.patientId === p.id))
-  const [selectedId, setSelectedId] = useState(triaged[0]?.id || patients[0]?.id || "")
-  const selected = patients.find((p) => p.id === selectedId)
-  const latest = triage.find((t) => t.patientId === selectedId)
+  const [vitals, setVitals] = useState<VitalSignItem[]>([])
+  const [selectedId, setSelectedId] = useState("")
+  const [trend, setTrend] = useState<Array<Record<string, string | number>>>([])
 
-  // Simulated trend (last 8 readings)
-  const trend = useMemo(() => {
-    if (!latest) return []
-    const v = latest.vitals
-    const out: any[] = []
-    for (let i = 7; i >= 0; i--) {
-      out.push({
-        time: `-${i * 2}h`,
-        systolic: clamp(v.systolic + rand(-8, 8), 60, 220),
-        diastolic: clamp(v.diastolic + rand(-5, 5), 40, 140),
-        hr: clamp(v.heartRate + rand(-6, 6), 40, 180),
-        rr: clamp(v.respiratoryRate + rand(-2, 2), 8, 40),
-        temp: +(v.temperature + rand(-3, 3) * 0.1).toFixed(1),
-        spo2: clamp(v.spo2 + rand(-2, 1), 85, 100),
-      })
+  const latestByPatient = useMemo(() => {
+    const map = new Map<number, VitalSignItem>()
+    for (const v of vitals) {
+      if (!map.has(v.patientId)) map.set(v.patientId, v)
     }
-    return out
-  }, [latest?.patientId])
+    return Array.from(map.values())
+  }, [vitals])
+
+  const latest = latestByPatient.find((p) => String(p.patientId) === selectedId)
+
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      const data = await apiRequest<VitalSignItem[]>("/api/vital-signs")
+      if (cancelled) return
+      setVitals(data ?? [])
+      if (!selectedId && data?.length) setSelectedId(String(data[0].patientId))
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId])
+
+  useEffect(() => {
+    if (!selectedId) return
+    let cancelled = false
+    async function loadTrend() {
+      try {
+        const data = await apiRequest<TrendResponse>(`/api/vital-signs/${selectedId}/trends?hours=16`)
+        if (cancelled) return
+        setTrend(
+          (data.readings ?? []).map((r) => ({
+            time: new Date(r.time).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" }),
+            systolic: Number(r.systolicBp ?? 0),
+            diastolic: Number(r.diastolicBp ?? 0),
+            hr: Number(r.heartRate ?? 0),
+            rr: Number(r.respiratoryRate ?? 0),
+            spo2: Number(r.spo2 ?? 0),
+          })),
+        )
+      } catch {
+        setTrend([])
+      }
+    }
+    void loadTrend()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId])
 
   return (
     <div className="flex flex-col gap-4">
@@ -47,28 +102,28 @@ export default function VitalsPage() {
             <SelectValue placeholder="Pick patient" />
           </SelectTrigger>
           <SelectContent>
-            {patients.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.firstName} {p.lastName} · {p.fileNumber}
+            {latestByPatient.map((p) => (
+              <SelectItem key={p.patientId} value={String(p.patientId)}>
+                {p.patientName} · #{p.patientId}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
 
-      {selected && latest ? (
+      {latest ? (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <VitalCard icon={Gauge} label="BP" value={`${latest.vitals.systolic}/${latest.vitals.diastolic}`} unit="mmHg" />
-            <VitalCard icon={HeartPulse} label="Heart rate" value={`${latest.vitals.heartRate}`} unit="bpm" />
-            <VitalCard icon={Wind} label="Resp rate" value={`${latest.vitals.respiratoryRate}`} unit="rpm" />
-            <VitalCard icon={Thermometer} label="Temp" value={`${latest.vitals.temperature}`} unit="°C" />
-            <VitalCard icon={Droplet} label="SpO₂" value={`${latest.vitals.spo2}`} unit="%" />
+            <VitalCard icon={Gauge} label="BP" value={`${latest.bloodPressureSystolic ?? "-"}/${latest.bloodPressureDiastolic ?? "-"}`} unit="mmHg" />
+            <VitalCard icon={HeartPulse} label="Heart rate" value={`${latest.heartRate ?? "-"}`} unit="bpm" />
+            <VitalCard icon={Wind} label="Resp rate" value={`${latest.respiratoryRate ?? "-"}`} unit="rpm" />
+            <VitalCard icon={Thermometer} label="Temp" value={`${latest.temperature ?? "-"}`} unit="°C" />
+            <VitalCard icon={Droplet} label="SpO₂" value={`${latest.oxygenSaturation ?? "-"}`} unit="%" />
             <Card>
               <CardContent className="flex flex-col gap-1 p-4">
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">SATS</p>
-                <SatsBadge level={latest.level} size="lg" />
-                <p className="text-xs text-muted-foreground">TEWS {latest.tews}</p>
+                <SatsBadge level="yellow" size="lg" />
+                <p className="text-xs text-muted-foreground">Live vitals snapshot</p>
               </CardContent>
             </Card>
           </div>
@@ -77,7 +132,7 @@ export default function VitalsPage() {
             <CardHeader>
               <CardTitle>Trend — last 16 hours</CardTitle>
               <CardDescription>
-                {selected.firstName} {selected.lastName} · Recorded {formatDistanceToNow(new Date(latest.performedAt), { addSuffix: true })}
+                {latest.patientName} · Recorded {formatDistanceToNow(new Date(latest.recordedAt), { addSuffix: true })}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -138,9 +193,4 @@ function TrendChart({ data, keys, title, yDomain }: { data: any[]; keys: { k: st
   )
 }
 
-function rand(min: number, max: number) {
-  return Math.random() * (max - min) + min
-}
-function clamp(n: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, Math.round(n)))
-}
+

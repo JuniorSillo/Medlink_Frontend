@@ -29,6 +29,12 @@ export default function PatientSymptomChecker() {
         : "bg-chart-2 text-background"
 
   const hasUrgent = results?.some((r) => r.urgency === "urgent")
+  const topSuggestion = results?.[0]
+  const appointmentType = hasUrgent ? "Telemedicine" : "Consultation"
+  const bookingReason = results
+    ? `Symptoms: ${selected.join(", ")}. Most likely concern: ${topSuggestion?.condition ?? "General consultation"}`
+    : ""
+  const bookingHref = `/patient/appointments?open=1&type=${encodeURIComponent(appointmentType)}&reason=${encodeURIComponent(bookingReason)}`
 
   return (
     <div className="space-y-6">
@@ -130,7 +136,7 @@ export default function PatientSymptomChecker() {
                 ))}
                 <div className="flex flex-col gap-2 pt-2 sm:flex-row">
                   <Button asChild className="flex-1">
-                    <Link href="/patient/appointments">Book appointment</Link>
+                    <Link href={bookingHref}>Book appointment with summary</Link>
                   </Button>
                   <Button asChild variant="outline" className="flex-1">
                     <Link href="/patient/telemedicine">Start telemedicine</Link>

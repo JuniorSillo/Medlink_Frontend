@@ -13,10 +13,11 @@ export function AuthGuard({
   children: React.ReactNode
   allow: Role[]
 }) {
-  const { user } = useAuth()
+  const { user, authHydrated } = useAuth()
   const router = useRouter()
 
   useEffect(() => {
+    if (!authHydrated) return
     if (user === null) {
       router.replace("/login")
       return
@@ -24,7 +25,18 @@ export function AuthGuard({
     if (!allow.includes(user.role)) {
       router.replace(user.role === "patient" ? "/patient/dashboard" : "/dashboard")
     }
-  }, [user, allow, router])
+  }, [user, allow, router, authHydrated])
+
+  if (!authHydrated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="flex flex-col items-center gap-2">
+          <MedLinkLogo />
+          <p className="text-sm text-muted-foreground">Checking access...</p>
+        </div>
+      </div>
+    )
+  }
 
   if (!user || !allow.includes(user.role)) {
     return (
@@ -39,3 +51,4 @@ export function AuthGuard({
 
   return <>{children}</>
 }
+
